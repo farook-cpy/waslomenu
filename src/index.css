@@ -1,0 +1,48 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg-canvas: #EFEFE9;
+    --bg-card: #FFFFFF;
+    --border-color: #E5E5DF;
+    --text-primary: #0F172A;
+    --text-secondary: #64748B;
+  }
+
+  .dark {
+    --bg-canvas: #0B0C0E;
+    --bg-card: #131519;
+    --border-color: #242832;
+    --text-primary: #F8FAFC;
+    --text-secondary: #94A3B8;
+  }
+
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Poppins', sans-serif;
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+}
+
+/* Tactile hardware-key press feedback */
+.tactile-btn {
+  transition: transform 90ms ease, box-shadow 90ms ease, background-color 150ms ease;
+}
+.tactile-btn:active {
+  transform: translateY(1px);
+}
+
+/* Hide scrollbars cleanly for horizontal category pills */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

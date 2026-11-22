@@ -1,0 +1,13 @@
+# Dependencies & Build
+node_modules/
+dist/
+.vite/
+
+# Environment Secrets
+.env
+.env.local
+.env.*.local
+
+# OS & Editor
+.DS_Store
+*.log

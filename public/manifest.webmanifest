@@ -1,0 +1,19 @@
+{
+  "name": "Waslo Owner — Table Hub & E-Menu",
+  "short_name": "Waslo",
+  "description": "Lightweight NFC & QR Table Hospitality Hub and Owner Control Panel.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#EFEFE9",
+  "theme_color": "#09090B",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
