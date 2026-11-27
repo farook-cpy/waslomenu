@@ -7,6 +7,7 @@ import {
   Plus,
   Search,
   Shield,
+  Terminal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -14,7 +15,7 @@ import { toast } from 'sonner';
 import { useWasloStore } from '../../store/useWasloStore';
 import { RestaurantTenant } from '../../types/waslo';
 import { compressImageToWebP } from '../../utils/imageCompressor';
-import { AiAgentDrawer } from '../ai/AiAgentDrawer';
+import { CommandDeskSection } from '../ai/CommandDeskSection';
 import { Button } from '../ui/button';
 import { Card } from '../ui/card';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
@@ -69,6 +70,7 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
   const [confirmPin, setConfirmPin] = useState('');
 
   const [search, setSearch] = useState('');
+  const [adminSection, setAdminSection] = useState<'outlets' | 'desk'>('outlets');
   const [addOpen, setAddOpen] = useState(false);
   const [editingTenant, setEditingTenant] = useState<RestaurantTenant | null>(null);
 
@@ -301,6 +303,32 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <div className="inline-flex rounded-full bg-[#FFFFFF] p-1 shadow-sm dark:border dark:border-[#242832] dark:bg-[#131519]">
+              <button
+                type="button"
+                onClick={() => setAdminSection('outlets')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-bold transition-colors ${
+                  adminSection === 'outlets'
+                    ? 'bg-[#09090B] text-[#FFFFFF] dark:bg-[#F8FAFC] dark:text-[#09090B]'
+                    : 'text-[#64748B] hover:text-[#0F172A] dark:text-[#94A3B8]'
+                }`}
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                Outlets
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminSection('desk')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-bold transition-colors ${
+                  adminSection === 'desk'
+                    ? 'bg-[#09090B] text-[#FFFFFF] dark:bg-[#F8FAFC] dark:text-[#09090B]'
+                    : 'text-[#64748B] hover:text-[#0F172A] dark:text-[#94A3B8]'
+                }`}
+              >
+                <Terminal className="h-3.5 w-3.5" />
+                Command Desk
+              </button>
+            </div>
             <Button variant="outline" size="sm" onClick={onBackToOwnerPanel}>
               Owner View
             </Button>
@@ -327,7 +355,11 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
           </div>
         </header>
 
-        {/* Summary Strip + Search */}
+        {adminSection === 'desk' ? (
+          <CommandDeskSection mode="admin" />
+        ) : (
+          <>
+            {/* Summary Strip + Search */}
         <div className="mb-6 grid grid-cols-2 gap-3.5 md:grid-cols-4 md:gap-4">
           <Card className="rounded-3xl border-0 p-4 shadow-sm dark:border sm:p-5">
             <p className="text-[13px] font-medium text-[#64748B] dark:text-[#94A3B8] sm:text-[14px]">
@@ -498,6 +530,8 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
             );
           })}
         </div>
+          </>
+        )}
       </div>
 
       {/* Add Restaurant Modal */}
@@ -790,8 +824,6 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
           </form>
         </DialogContent>
       </Dialog>
-
-      <AiAgentDrawer mode="admin" />
     </div>
   );
 };

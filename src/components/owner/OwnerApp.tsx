@@ -9,12 +9,13 @@ import {
   QrCode,
   Search,
   Settings,
+  Terminal,
   UtensilsCrossed,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useWasloStore } from '../../store/useWasloStore';
 import { StylizedQrCode } from '../StylizedQrCode';
-import { AiAgentDrawer } from '../ai/AiAgentDrawer';
+import { CommandDeskSection } from '../ai/CommandDeskSection';
 import { Button } from '../ui/button';
 import { Card } from '../ui/card';
 import { HubSettings } from './HubSettings';
@@ -22,7 +23,7 @@ import { LoyaltyAndFeedback } from './LoyaltyAndFeedback';
 import { MenuManager } from './MenuManager';
 import { StockToggleGrid } from './StockToggleGrid';
 
-type OwnerTab = 'overview' | 'menu' | 'stock' | 'loyalty' | 'settings';
+type OwnerTab = 'overview' | 'menu' | 'stock' | 'loyalty' | 'settings' | 'desk';
 
 interface OwnerAppProps {
   onOpenSuperAdmin: () => void;
@@ -39,6 +40,7 @@ const NAV_ITEMS: {
   { id: 'stock', label: 'Stock On / Off', shortLabel: 'Stock', icon: Power },
   { id: 'loyalty', label: 'Loyalty & Inbox', shortLabel: 'Loyalty', icon: Award },
   { id: 'settings', label: 'QR & Settings', shortLabel: 'Settings', icon: Settings },
+  { id: 'desk', label: 'Command Desk', shortLabel: 'Desk', icon: Terminal },
 ];
 
 export const OwnerApp: React.FC<OwnerAppProps> = ({ onOpenSuperAdmin }) => {
@@ -403,14 +405,15 @@ export const OwnerApp: React.FC<OwnerAppProps> = ({ onOpenSuperAdmin }) => {
             {activeTab === 'stock' && <StockToggleGrid />}
             {activeTab === 'loyalty' && <LoyaltyAndFeedback />}
             {activeTab === 'settings' && <HubSettings />}
+            {activeTab === 'desk' && <CommandDeskSection mode="owner" />}
           </main>
         </div>
       </div>
 
-      {/* Mobile 5-Tab Bottom Navigation (<768px) */}
+      {/* Mobile 6-Tab Bottom Navigation (<768px) */}
       <nav
         aria-label="Mobile Navigation"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[#E5E5DF] bg-[#FFFFFF] px-1 py-1.5 dark:border-[#242832] dark:bg-[#131519] md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-[#E5E5DF] bg-[#FFFFFF] px-1 py-1.5 dark:border-[#242832] dark:bg-[#131519] md:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -432,8 +435,6 @@ export const OwnerApp: React.FC<OwnerAppProps> = ({ onOpenSuperAdmin }) => {
           );
         })}
       </nav>
-
-      <AiAgentDrawer mode="owner" />
     </div>
   );
 };
