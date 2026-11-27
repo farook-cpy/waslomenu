@@ -13,6 +13,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { sanitizeExternalUrl } from '../../lib/url';
 import { useWasloStore } from '../../store/useWasloStore';
 import { SocialIconsRow } from '../SocialIconsRow';
 import { StylizedQrCode } from '../StylizedQrCode';
@@ -118,12 +119,12 @@ export const CustomerHubView: React.FC<CustomerHubViewProps> = ({
     }
   };
 
-  const handleLoyaltySubmit = (e: React.FormEvent) => {
+  const handleLoyaltySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoyaltyError('');
 
     if (loyaltyAuthTab === 'signup') {
-      const res = registerCustomerLoyalty({
+      const res = await registerCustomerLoyalty({
         name: loyaltyName,
         email: loyaltyEmail,
         passcode: loyaltyPasscode,
@@ -137,7 +138,7 @@ export const CustomerHubView: React.FC<CustomerHubViewProps> = ({
       setLoyaltyPasscode('');
       toast.success(`Welcome, ${res.profile.name}! Stamp 1 added.`);
     } else {
-      const res = loginCustomerLoyalty({
+      const res = await loginCustomerLoyalty({
         email: loyaltyEmail,
         passcode: loyaltyPasscode,
       });
@@ -151,15 +152,19 @@ export const CustomerHubView: React.FC<CustomerHubViewProps> = ({
     }
   };
 
-  const handleFeedbackSubmit = (e: React.FormEvent) => {
+  const handleFeedbackSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!feedbackMessage.trim()) return;
-    submitFeedback({
+    const res = await submitFeedback({
       tableNumber,
       customerName: feedbackName.trim() || undefined,
       rating,
       message: feedbackMessage.trim(),
     });
+    if (!res.success) {
+      toast.error(res.error || 'Could not submit feedback.');
+      return;
+    }
     setFeedbackSent(true);
     setFeedbackMessage('');
     toast.success('Thank you! Your note was sent to the owner.');
@@ -187,11 +192,13 @@ export const CustomerHubView: React.FC<CustomerHubViewProps> = ({
 
       {/* Header Banner */}
       <div className="relative h-40 w-full overflow-hidden bg-[#131519]">
-        <img
-          src={hubConfig.coverImageUrl}
-          alt={hubConfig.restaurantName}
-          className="h-full w-full object-cover opacity-85"
-        />
+        {hubConfig.coverImageUrl ? (
+          <img
+            src={hubConfig.coverImageUrl}
+            alt={hubConfig.restaurantName}
+            className="h-full w-full object-cover opacity-85"
+          />
+        ) : null}
         <div className="absolute inset-0 bg-gradient-to-t from-[#09090B]/70 via-transparent to-transparent" />
         <div className="absolute right-4 top-4">
           <span className="inline-flex items-center rounded-full bg-[#09090B]/90 px-3.5 py-1.5 font-mono text-[13px] font-bold text-[#F8FAFC]">
@@ -352,9 +359,9 @@ export const CustomerHubView: React.FC<CustomerHubViewProps> = ({
             </button>
           )}
 
-          {hubConfig.enabledActions.review && (
+          {hubConfig.enabledActions.review && sanitizeExternalUrl(hubConfig.googleReviewUrl) && (
             <a
-              href={hubConfig.googleReviewUrl}
+              href={sanitizeExternalUrl(hubConfig.googleReviewUrl) ?? '#'}
               target="_blank"
               rel="noopener noreferrer"
               className="tactile-btn flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-[#FAFAFA] dark:hover:bg-[#1A1D24]"

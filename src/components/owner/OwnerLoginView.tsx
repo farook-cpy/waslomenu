@@ -7,7 +7,6 @@ import { Input } from '../ui/input';
 
 export const OwnerLoginView: React.FC = () => {
   const loginOwner = useWasloStore((s) => s.loginOwner);
-  const hydrateFromCloud = useWasloStore((s) => s.hydrateFromCloud);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -16,13 +15,9 @@ export const OwnerLoginView: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    let res = loginOwner(username, password);
-    if (!res.success) {
-      setChecking(true);
-      await hydrateFromCloud();
-      setChecking(false);
-      res = loginOwner(username, password);
-    }
+    setChecking(true);
+    const res = await loginOwner(username, password);
+    setChecking(false);
     if (!res.success) {
       setError(res.error || 'Invalid credentials.');
     }

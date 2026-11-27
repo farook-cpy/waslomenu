@@ -8,9 +8,7 @@ import { Input } from '../ui/input';
 export const OwnerOnboardingView: React.FC = () => {
   const restaurant = useWasloStore((s) => s.getActiveRestaurant());
   const updateHubConfig = useWasloStore((s) => s.updateHubConfig);
-  const updateRestaurantCredentials = useWasloStore(
-    (s) => s.updateRestaurantCredentials
-  );
+  const updateOwnerProfile = useWasloStore((s) => s.updateOwnerProfile);
 
   const { hubConfig } = restaurant;
 
@@ -27,17 +25,14 @@ export const OwnerOnboardingView: React.FC = () => {
 
   const totalSteps = 5;
 
-  const handleFinish = () => {
+  const handleFinish = async () => {
     const finalShop = shopName.trim() || hubConfig.restaurantName;
     const finalOwner = ownerName.trim() || restaurant.ownerName;
 
-    updateRestaurantCredentials(restaurant.id, {
+    await updateOwnerProfile({
       restaurantName: finalShop,
-      slug: hubConfig.slug,
       city: city.trim(),
       ownerName: finalOwner,
-      ownerUsername: restaurant.ownerUsername,
-      ownerPassword: restaurant.ownerPassword,
       tagline: tagline.trim(),
     });
 

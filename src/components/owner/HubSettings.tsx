@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Copy, Download, ExternalLink, Moon, Sun } from 'lucide-react';
 import { toast } from 'sonner';
+import { escapeCsvCell } from '../../lib/url';
 import { useWasloStore } from '../../store/useWasloStore';
 import { QR_PRESET_META, StylizedQrCode } from '../StylizedQrCode';
 import { Button } from '../ui/button';
@@ -50,7 +51,11 @@ export const HubSettings: React.FC = () => {
   const handleExportCsvReport = async () => {
     const rows = [
       ['Timestamp', 'Action', 'Summary'],
-      ...auditLogs.map((l) => [l.timestamp, l.action, `"${l.summary.replace(/"/g, '""')}"`]),
+      ...auditLogs.map((l) => [
+        escapeCsvCell(l.timestamp),
+        escapeCsvCell(l.action),
+        escapeCsvCell(l.summary),
+      ]),
     ];
     const csv = rows.map((r) => r.join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

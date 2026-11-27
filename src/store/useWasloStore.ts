@@ -1,15 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { SEED_RESTAURANTS } from '../data/seedData';
-import {
-  deleteMenuItemFromNeon,
-  deleteRestaurantFromNeon,
-  hydrateFromNeon,
-  syncFeedbackToNeon,
-  syncLoyaltyToNeon,
-  syncMenuItemToNeon,
-  syncRestaurantToNeon,
-} from '../lib/neonDb';
+import { apiRequest } from '../lib/apiClient';
 import {
   AuditActionType,
   AuditLogEntry,
@@ -37,17 +29,27 @@ interface WasloState {
   authenticatedOwnerRestaurantId: string | null;
   activeCustomerId: string | null;
   impersonatingFromAdmin: boolean;
-  superAdminPasscode: string;
+  superAdminUnlocked: boolean;
 
   getActiveRestaurant: () => RestaurantTenant;
-  hydrateFromCloud: () => Promise<void>;
-  loginOwner: (username: string, password: string) => { success: boolean; error?: string };
-  logoutOwner: () => void;
+  hydrateFromCloud: (slug?: string) => Promise<void>;
+  hydrateAdminFromCloud: () => Promise<void>;
+  loginOwner: (
+    username: string,
+    password: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  logoutOwner: () => Promise<void>;
   selectRestaurantBySlug: (slug: string) => void;
 
   // Restaurant actions
   setTheme: (theme: 'light' | 'dark') => void;
   updateHubConfig: (partial: Partial<HubConfig>) => void;
+  updateOwnerProfile: (updates: {
+    ownerName: string;
+    restaurantName: string;
+    city: string;
+    tagline?: string;
+  }) => Promise<void>;
   updatePortionPrice: (itemId: string, portionIndex: number, newPrice: number) => void;
   toggleItemAvailability: (itemId: string) => void;
   updateMenuItemImage: (itemId: string, imageUrl: string) => void;
@@ -59,25 +61,36 @@ interface WasloState {
     name: string;
     email: string;
     passcode: string;
-  }) => { success: boolean; profile?: LoyaltyProfile; error?: string };
+  }) => Promise<{ success: boolean; profile?: LoyaltyProfile; error?: string }>;
   loginCustomerLoyalty: (payload: {
     email: string;
     passcode: string;
-  }) => { success: boolean; profile?: LoyaltyProfile; error?: string };
-  logoutCustomerLoyalty: () => void;
+  }) => Promise<{ success: boolean; profile?: LoyaltyProfile; error?: string }>;
+  logoutCustomerLoyalty: () => Promise<void>;
 
-  awardLoyaltyStamp: (customerId: string) => { success: boolean; profile?: LoyaltyProfile };
-  redeemLoyaltyReward: (customerId: string) => { success: boolean; profile?: LoyaltyProfile };
+  awardLoyaltyStamp: (
+    customerId: string
+  ) => Promise<{ success: boolean; profile?: LoyaltyProfile; error?: string }>;
+  redeemLoyaltyReward: (
+    customerId: string
+  ) => Promise<{ success: boolean; profile?: LoyaltyProfile; error?: string }>;
   submitFeedback: (entry: {
     tableNumber: string;
     customerName?: string;
     rating: number;
     message: string;
-  }) => void;
+  }) => Promise<{ success: boolean; error?: string }>;
   toggleFeedbackResolved: (feedbackId: string) => void;
 
   // Super Admin actions
-  addRestaurant: (payload: NewRestaurantPayload) => RestaurantTenant;
+  unlockSuperAdmin: (pin: string) => Promise<{ success: boolean; error?: string }>;
+  lockSuperAdmin: () => Promise<void>;
+  updateSuperAdminPasscode: (
+    newCode: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  addRestaurant: (
+    payload: NewRestaurantPayload
+  ) => Promise<{ success: boolean; error?: string }>;
   updateRestaurantCredentials: (
     restaurantId: string,
     updates: {
@@ -92,12 +105,11 @@ interface WasloState {
       logoUrl?: string;
       brandColor?: string;
     }
-  ) => void;
-  toggleRestaurantStatus: (restaurantId: string) => void;
-  deleteRestaurant: (restaurantId: string) => void;
-  impersonateRestaurant: (restaurantId: string) => void;
-  exitImpersonation: () => void;
-  updateSuperAdminPasscode: (newCode: string) => void;
+  ) => Promise<{ success: boolean; error?: string }>;
+  toggleRestaurantStatus: (restaurantId: string) => Promise<void>;
+  deleteRestaurant: (restaurantId: string) => Promise<void>;
+  impersonateRestaurant: (restaurantId: string) => Promise<void>;
+  exitImpersonation: () => Promise<void>;
 }
 
 const createLog = (action: AuditActionType, summary: string): AuditLogEntry => ({
@@ -115,6 +127,17 @@ function mapActiveRestaurant(
   return restaurants.map((r) => (r.id === activeId ? updater(r) : r));
 }
 
+function upsertTenant(
+  list: RestaurantTenant[],
+  incoming: RestaurantTenant
+): RestaurantTenant[] {
+  const exists = list.some((r) => r.id === incoming.id);
+  if (exists) {
+    return list.map((r) => (r.id === incoming.id ? incoming : r));
+  }
+  return [incoming, ...list];
+}
+
 export const useWasloStore = create<WasloState>()(
   persist(
     (set, get) => ({
@@ -123,37 +146,124 @@ export const useWasloStore = create<WasloState>()(
       authenticatedOwnerRestaurantId: null,
       activeCustomerId: null,
       impersonatingFromAdmin: false,
-      superAdminPasscode: '203040',
+      superAdminUnlocked: false,
 
-      loginOwner: (username, password) => {
-        const cleanUser = username.trim().toLowerCase();
-        const found = get().restaurants.find(
-          (r) =>
-            r.ownerUsername.toLowerCase() === cleanUser &&
-            r.ownerPassword === password
+      getActiveRestaurant: () => {
+        const { restaurants, activeRestaurantId } = get();
+        return (
+          restaurants.find((r) => r.id === activeRestaurantId) ?? restaurants[0]
         );
-        if (!found) {
-          return { success: false, error: 'Invalid username or password.' };
+      },
+
+      hydrateFromCloud: async (slug?: string) => {
+        // 1. Check authenticated owner / impersonation session first
+        const ownerRes = await apiRequest<{
+          restaurant: RestaurantTenant | null;
+          impersonating: boolean;
+        }>('/api/owner');
+
+        if (ownerRes.ok && ownerRes.data.restaurant) {
+          const t = ownerRes.data.restaurant;
+          set((state) => ({
+            restaurants: upsertTenant(state.restaurants, t),
+            activeRestaurantId: t.id,
+            authenticatedOwnerRestaurantId: ownerRes.data.impersonating ? null : t.id,
+            impersonatingFromAdmin: ownerRes.data.impersonating,
+          }));
         }
-        if (found.status === 'suspended') {
+
+        // 2. Load public hub data for customer routes (or default fallback)
+        if (slug !== undefined || !ownerRes.data?.restaurant) {
+          const query = slug ? `?slug=${encodeURIComponent(slug)}` : '';
+          const pubRes = await apiRequest<{
+            restaurant?: Partial<RestaurantTenant> & {
+              id: string;
+              status: 'active' | 'suspended';
+              createdAt: string;
+              hubConfig: HubConfig;
+              menuItems: MenuItem[];
+            };
+          }>(`/api/public${query}`);
+
+          if (pubRes.ok && pubRes.data.restaurant) {
+            const pr = pubRes.data.restaurant;
+            const existing = get().restaurants.find((r) => r.id === pr.id);
+            const merged: RestaurantTenant = {
+              id: pr.id,
+              status: pr.status,
+              ownerName: existing?.ownerName || '',
+              ownerUsername: existing?.ownerUsername || '',
+              ownerPassword: '',
+              createdAt: pr.createdAt,
+              hubConfig: pr.hubConfig,
+              menuItems: pr.menuItems || [],
+              loyaltyProfiles: existing?.loyaltyProfiles || [],
+              feedbackEntries: existing?.feedbackEntries || [],
+              auditLogs: existing?.auditLogs || [],
+            };
+
+            // 3. Load customer's own loyalty session if signed in
+            const loyRes = await apiRequest<{ profile: LoyaltyProfile | null }>(
+              `/api/loyalty?restaurantId=${encodeURIComponent(pr.id)}`
+            );
+            const activeProfile = loyRes.ok ? loyRes.data.profile : null;
+            if (activeProfile) {
+              merged.loyaltyProfiles = [activeProfile];
+            }
+
+            set((state) => ({
+              restaurants: upsertTenant(state.restaurants, merged),
+              activeRestaurantId: pr.id,
+              activeCustomerId: activeProfile ? activeProfile.customerId : state.activeCustomerId,
+            }));
+          }
+        }
+      },
+
+      hydrateAdminFromCloud: async () => {
+        const res = await apiRequest<{
+          unlocked: boolean;
+          restaurants: RestaurantTenant[];
+        }>('/api/admin');
+        if (res.ok && res.data.unlocked) {
+          set({
+            superAdminUnlocked: true,
+            restaurants:
+              res.data.restaurants.length > 0
+                ? res.data.restaurants
+                : get().restaurants,
+          });
+        }
+      },
+
+      loginOwner: async (username, password) => {
+        const res = await apiRequest<{ restaurant?: RestaurantTenant }>(
+          '/api/owner?action=login',
+          { method: 'POST', body: { username, password } }
+        );
+        if (!res.ok || !res.data.restaurant) {
           return {
             success: false,
-            error: 'This outlet is currently suspended. Contact Waslo Admin.',
+            error: res.data.error || 'Invalid username or password.',
           };
         }
-        set({
-          activeRestaurantId: found.id,
-          authenticatedOwnerRestaurantId: found.id,
+        const tenant = res.data.restaurant;
+        set((state) => ({
+          restaurants: upsertTenant(state.restaurants, tenant),
+          activeRestaurantId: tenant.id,
+          authenticatedOwnerRestaurantId: tenant.id,
           impersonatingFromAdmin: false,
-        });
+        }));
         return { success: true };
       },
 
-      logoutOwner: () =>
+      logoutOwner: async () => {
+        await apiRequest('/api/owner?action=logout', { method: 'POST' });
         set({
           authenticatedOwnerRestaurantId: null,
           impersonatingFromAdmin: false,
-        }),
+        });
+      },
 
       selectRestaurantBySlug: (slug) => {
         const found = get().restaurants.find(
@@ -164,37 +274,8 @@ export const useWasloStore = create<WasloState>()(
         }
       },
 
-      getActiveRestaurant: () => {
-        const { restaurants, activeRestaurantId } = get();
-        return (
-          restaurants.find((r) => r.id === activeRestaurantId) ?? restaurants[0]
-        );
-      },
-
-      hydrateFromCloud: async () => {
-        const remote = await hydrateFromNeon(get().restaurants);
-        if (remote && remote.length > 0) {
-          set((state) => ({
-            restaurants: remote,
-            activeRestaurantId: remote.some((r) => r.id === state.activeRestaurantId)
-              ? state.activeRestaurantId
-              : remote[0].id,
-          }));
-        }
-      },
-
       setTheme: (theme) => {
-        set((state) => ({
-          restaurants: mapActiveRestaurant(
-            state.restaurants,
-            state.activeRestaurantId,
-            (r) => ({
-              ...r,
-              hubConfig: { ...r.hubConfig, theme },
-            })
-          ),
-        }));
-        void syncRestaurantToNeon(get().getActiveRestaurant());
+        get().updateHubConfig({ theme });
       },
 
       updateHubConfig: (partial) => {
@@ -212,44 +293,66 @@ export const useWasloStore = create<WasloState>()(
             })
           ),
         }));
-        void syncRestaurantToNeon(get().getActiveRestaurant());
+        void apiRequest('/api/owner?action=updateHub', {
+          method: 'POST',
+          body: { partial },
+        });
+      },
+
+      updateOwnerProfile: async (updates) => {
+        set((state) => ({
+          restaurants: mapActiveRestaurant(
+            state.restaurants,
+            state.activeRestaurantId,
+            (r) => ({
+              ...r,
+              ownerName: updates.ownerName,
+              hubConfig: {
+                ...r.hubConfig,
+                restaurantName: updates.restaurantName,
+                city: updates.city,
+                tagline: updates.tagline ?? r.hubConfig.tagline,
+              },
+            })
+          ),
+        }));
+        await apiRequest('/api/owner?action=updateProfile', {
+          method: 'POST',
+          body: updates,
+        });
       },
 
       updatePortionPrice: (itemId, portionIndex, newPrice) => {
-        let syncedItem: MenuItem | undefined;
-        set((state) => {
-          const safePrice = Math.max(1, Math.round(newPrice));
-          return {
-            restaurants: mapActiveRestaurant(
-              state.restaurants,
-              state.activeRestaurantId,
-              (r) => {
-                let logSummary = '';
-                const menuItems = r.menuItems.map((item) => {
-                  if (item.id !== itemId) return item;
-                  const portions = item.portions.map((p, idx) => {
-                    if (idx !== portionIndex) return p;
-                    logSummary = `${item.code} ${item.name} (${p.label}) set to ₹${safePrice}`;
-                    return { ...p, price: safePrice };
-                  });
-                  syncedItem = { ...item, portions };
-                  return syncedItem;
+        const safePrice = Math.max(1, Math.round(newPrice));
+        set((state) => ({
+          restaurants: mapActiveRestaurant(
+            state.restaurants,
+            state.activeRestaurantId,
+            (r) => {
+              let logSummary = '';
+              const menuItems = r.menuItems.map((item) => {
+                if (item.id !== itemId) return item;
+                const portions = item.portions.map((p, idx) => {
+                  if (idx !== portionIndex) return p;
+                  logSummary = `${item.code} ${item.name} (${p.label}) set to ₹${safePrice}`;
+                  return { ...p, price: safePrice };
                 });
-
-                return {
-                  ...r,
-                  menuItems,
-                  auditLogs: logSummary
-                    ? [createLog('PRICE_UPDATE', logSummary), ...r.auditLogs].slice(0, 100)
-                    : r.auditLogs,
-                };
-              }
-            ),
-          };
+                return { ...item, portions };
+              });
+              return {
+                ...r,
+                menuItems,
+                auditLogs: logSummary
+                  ? [createLog('PRICE_UPDATE', logSummary), ...r.auditLogs].slice(0, 100)
+                  : r.auditLogs,
+              };
+            }
+          ),
+        }));
+        void apiRequest('/api/owner?action=updatePrice', {
+          method: 'POST',
+          body: { itemId, portionIndex, newPrice: safePrice },
         });
-        if (syncedItem) {
-          void syncMenuItemToNeon(get().activeRestaurantId, syncedItem);
-        }
       },
 
       deleteMenuItem: (itemId) => {
@@ -272,11 +375,13 @@ export const useWasloStore = create<WasloState>()(
             }
           ),
         }));
-        void deleteMenuItemFromNeon(itemId);
+        void apiRequest('/api/owner?action=deleteItem', {
+          method: 'POST',
+          body: { itemId },
+        });
       },
 
       toggleItemAvailability: (itemId) => {
-        let syncedItem: MenuItem | undefined;
         set((state) => ({
           restaurants: mapActiveRestaurant(
             state.restaurants,
@@ -289,8 +394,7 @@ export const useWasloStore = create<WasloState>()(
                 logSummary = `${item.code} ${item.name} marked ${
                   nextAvailable ? 'Available' : 'Sold Out'
                 }`;
-                syncedItem = { ...item, available: nextAvailable };
-                return syncedItem;
+                return { ...item, available: nextAvailable };
               });
               return {
                 ...r,
@@ -302,150 +406,146 @@ export const useWasloStore = create<WasloState>()(
             }
           ),
         }));
-        if (syncedItem) {
-          void syncMenuItemToNeon(get().activeRestaurantId, syncedItem);
-        }
+        void apiRequest('/api/owner?action=toggleStock', {
+          method: 'POST',
+          body: { itemId },
+        });
       },
 
       addMenuItem: (newItem) => {
-        const item: MenuItem = { ...newItem, id: `item-${Date.now()}` };
+        const tempId = `item-${Date.now()}`;
+        const optimistic: MenuItem = { ...newItem, id: tempId };
         set((state) => ({
           restaurants: mapActiveRestaurant(
             state.restaurants,
             state.activeRestaurantId,
             (r) => ({
               ...r,
-              menuItems: [item, ...r.menuItems],
+              menuItems: [optimistic, ...r.menuItems],
               auditLogs: [
-                createLog('DISH_ADDED', `Added ${item.code} ${item.name}`),
+                createLog('DISH_ADDED', `Added ${optimistic.code} ${optimistic.name}`),
                 ...r.auditLogs,
               ].slice(0, 100),
             })
           ),
         }));
-        void syncMenuItemToNeon(get().activeRestaurantId, item);
+        void apiRequest<{ item?: MenuItem }>('/api/owner?action=addItem', {
+          method: 'POST',
+          body: { item: newItem },
+        }).then((res) => {
+          if (res.ok && res.data.item) {
+            const created = res.data.item;
+            set((state) => ({
+              restaurants: mapActiveRestaurant(
+                state.restaurants,
+                state.activeRestaurantId,
+                (r) => ({
+                  ...r,
+                  menuItems: r.menuItems.map((m) => (m.id === tempId ? created : m)),
+                })
+              ),
+            }));
+          }
+        });
       },
 
       updateMenuItemImage: (itemId, imageUrl) => {
-        let syncedItem: MenuItem | undefined;
         set((state) => ({
           restaurants: mapActiveRestaurant(
             state.restaurants,
             state.activeRestaurantId,
-            (r) => ({
-              ...r,
-              menuItems: r.menuItems.map((item) => {
-                if (item.id !== itemId) return item;
-                syncedItem = { ...item, imageUrl };
-                return syncedItem;
-              }),
-              auditLogs: [
-                createLog('SETTINGS_UPDATE', `Updated photo for ${syncedItem?.code ?? 'dish'}`),
-                ...r.auditLogs,
-              ].slice(0, 100),
-            })
+            (r) => {
+              const target = r.menuItems.find((i) => i.id === itemId);
+              return {
+                ...r,
+                menuItems: r.menuItems.map((item) =>
+                  item.id === itemId ? { ...item, imageUrl } : item
+                ),
+                auditLogs: [
+                  createLog('SETTINGS_UPDATE', `Updated photo for ${target?.code ?? 'dish'}`),
+                  ...r.auditLogs,
+                ].slice(0, 100),
+              };
+            }
           ),
         }));
-        if (syncedItem) {
-          void syncMenuItemToNeon(get().activeRestaurantId, syncedItem);
-        }
+        void apiRequest('/api/owner?action=updateImage', {
+          method: 'POST',
+          body: { itemId, imageUrl },
+        });
       },
 
-      registerCustomerLoyalty: ({ name, email, passcode }) => {
-        const cleanName = name.trim();
-        const cleanEmail = email.trim().toLowerCase();
-        const cleanPasscode = passcode.trim();
-
-        if (!cleanName || !cleanEmail || cleanPasscode.length < 4) {
-          return {
-            success: false,
-            error: 'Please enter your name, email, and a 4-digit passcode.',
-          };
-        }
-
-        const active = get().getActiveRestaurant();
-        const existing = active.loyaltyProfiles.find(
-          (p) => p.email.toLowerCase() === cleanEmail
+      registerCustomerLoyalty: async ({ name, email, passcode }) => {
+        const restaurantId = get().activeRestaurantId;
+        const res = await apiRequest<{ profile?: LoyaltyProfile }>(
+          '/api/loyalty?action=register',
+          { method: 'POST', body: { restaurantId, name, email, passcode } }
         );
-        if (existing) {
+        if (!res.ok || !res.data.profile) {
           return {
             success: false,
-            error: 'An account with this email already exists. Please sign in.',
+            error: res.data.error || 'Could not create loyalty card.',
           };
         }
-
-        const customerId = `WSL-${Math.floor(1000 + Math.random() * 9000)}`;
-        const profile: LoyaltyProfile = {
-          customerId,
-          name: cleanName,
-          email: cleanEmail,
-          passcode: cleanPasscode,
-          stamps: 1,
-          redeemedCount: 0,
-          updatedAt: new Date().toISOString(),
-        };
-
+        const profile = res.data.profile;
         set((state) => ({
-          activeCustomerId: customerId,
+          activeCustomerId: profile.customerId,
           restaurants: mapActiveRestaurant(
             state.restaurants,
-            state.activeRestaurantId,
+            restaurantId,
             (r) => ({
               ...r,
               loyaltyProfiles: [profile, ...r.loyaltyProfiles],
-              auditLogs: [
-                createLog(
-                  'LOYALTY_STAMP',
-                  `New loyalty card ${customerId} (${cleanName}) — 1st stamp`
-                ),
-                ...r.auditLogs,
-              ].slice(0, 100),
             })
           ),
         }));
-
-        void syncLoyaltyToNeon(get().activeRestaurantId, profile);
         return { success: true, profile };
       },
 
-      loginCustomerLoyalty: ({ email, passcode }) => {
-        const cleanEmail = email.trim().toLowerCase();
-        const cleanPasscode = passcode.trim();
-        const active = get().getActiveRestaurant();
-
-        const found = active.loyaltyProfiles.find(
-          (p) => p.email.toLowerCase() === cleanEmail && p.passcode === cleanPasscode
+      loginCustomerLoyalty: async ({ email, passcode }) => {
+        const restaurantId = get().activeRestaurantId;
+        const res = await apiRequest<{ profile?: LoyaltyProfile }>(
+          '/api/loyalty?action=login',
+          { method: 'POST', body: { restaurantId, email, passcode } }
         );
-
-        if (!found) {
+        if (!res.ok || !res.data.profile) {
           return {
             success: false,
-            error: 'Email or passcode did not match. Please try again.',
+            error: res.data.error || 'Email or passcode did not match.',
           };
         }
-
-        set({ activeCustomerId: found.customerId });
-        return { success: true, profile: found };
+        const profile = res.data.profile;
+        set((state) => ({
+          activeCustomerId: profile.customerId,
+          restaurants: mapActiveRestaurant(
+            state.restaurants,
+            restaurantId,
+            (r) => ({
+              ...r,
+              loyaltyProfiles: [
+                profile,
+                ...r.loyaltyProfiles.filter((p) => p.customerId !== profile.customerId),
+              ],
+            })
+          ),
+        }));
+        return { success: true, profile };
       },
 
-      logoutCustomerLoyalty: () => set({ activeCustomerId: null }),
+      logoutCustomerLoyalty: async () => {
+        await apiRequest('/api/loyalty?action=logout', { method: 'POST' });
+        set({ activeCustomerId: null });
+      },
 
-      awardLoyaltyStamp: (customerId) => {
-        const active = get().getActiveRestaurant();
-        const cleanId = customerId.trim().toUpperCase();
-        const target = active.loyaltyProfiles.find(
-          (p) => p.customerId.toUpperCase() === cleanId
+      awardLoyaltyStamp: async (customerId) => {
+        const res = await apiRequest<{ profile?: LoyaltyProfile; log?: AuditLogEntry }>(
+          '/api/owner?action=awardStamp',
+          { method: 'POST', body: { customerId } }
         );
-        if (!target) return { success: false };
-
-        const goal = active.hubConfig.loyaltyGoal;
-        const nextStamps = Math.min(goal, target.stamps + 1);
-        const updatedProfile: LoyaltyProfile = {
-          ...target,
-          stamps: nextStamps,
-          updatedAt: new Date().toISOString(),
-        };
-
+        if (!res.ok || !res.data.profile) {
+          return { success: false, error: res.data.error };
+        }
+        const updated = res.data.profile;
         set((state) => ({
           restaurants: mapActiveRestaurant(
             state.restaurants,
@@ -453,37 +553,26 @@ export const useWasloStore = create<WasloState>()(
             (r) => ({
               ...r,
               loyaltyProfiles: r.loyaltyProfiles.map((p) =>
-                p.customerId === target.customerId ? updatedProfile : p
+                p.customerId === updated.customerId ? updated : p
               ),
-              auditLogs: [
-                createLog(
-                  'LOYALTY_STAMP',
-                  `Awarded +1 stamp to ${target.name} (${nextStamps}/${goal})`
-                ),
-                ...r.auditLogs,
-              ].slice(0, 100),
+              auditLogs: res.data.log
+                ? [res.data.log, ...r.auditLogs].slice(0, 100)
+                : r.auditLogs,
             })
           ),
         }));
-        void syncLoyaltyToNeon(get().activeRestaurantId, updatedProfile);
-        return { success: true, profile: updatedProfile };
+        return { success: true, profile: updated };
       },
 
-      redeemLoyaltyReward: (customerId) => {
-        const active = get().getActiveRestaurant();
-        const cleanId = customerId.trim().toUpperCase();
-        const target = active.loyaltyProfiles.find(
-          (p) => p.customerId.toUpperCase() === cleanId
+      redeemLoyaltyReward: async (customerId) => {
+        const res = await apiRequest<{ profile?: LoyaltyProfile; log?: AuditLogEntry }>(
+          '/api/owner?action=redeemReward',
+          { method: 'POST', body: { customerId } }
         );
-        if (!target) return { success: false };
-
-        const updatedProfile: LoyaltyProfile = {
-          ...target,
-          stamps: 0,
-          redeemedCount: target.redeemedCount + 1,
-          updatedAt: new Date().toISOString(),
-        };
-
+        if (!res.ok || !res.data.profile) {
+          return { success: false, error: res.data.error };
+        }
+        const updated = res.data.profile;
         set((state) => ({
           restaurants: mapActiveRestaurant(
             state.restaurants,
@@ -491,222 +580,167 @@ export const useWasloStore = create<WasloState>()(
             (r) => ({
               ...r,
               loyaltyProfiles: r.loyaltyProfiles.map((p) =>
-                p.customerId === target.customerId ? updatedProfile : p
+                p.customerId === updated.customerId ? updated : p
               ),
-              auditLogs: [
-                createLog(
-                  'LOYALTY_STAMP',
-                  `Redeemed reward for ${target.name}`
-                ),
-                ...r.auditLogs,
-              ].slice(0, 100),
+              auditLogs: res.data.log
+                ? [res.data.log, ...r.auditLogs].slice(0, 100)
+                : r.auditLogs,
             })
           ),
         }));
-        void syncLoyaltyToNeon(get().activeRestaurantId, updatedProfile);
-        return { success: true, profile: updatedProfile };
+        return { success: true, profile: updated };
       },
 
-      submitFeedback: (entry) => {
-        const fullEntry = {
-          ...entry,
-          id: `fb-${Date.now()}`,
-          createdAt: new Date().toISOString(),
-          resolved: false,
-        };
-        set((state) => ({
-          restaurants: mapActiveRestaurant(
-            state.restaurants,
-            state.activeRestaurantId,
-            (r) => ({
-              ...r,
-              feedbackEntries: [fullEntry, ...r.feedbackEntries],
-            })
-          ),
-        }));
-        void syncFeedbackToNeon(get().activeRestaurantId, fullEntry);
+      submitFeedback: async (entry) => {
+        const restaurantId = get().activeRestaurantId;
+        const res = await apiRequest<{ feedback?: RestaurantTenant['feedbackEntries'][number] }>(
+          '/api/public?action=feedback',
+          { method: 'POST', body: { ...entry, restaurantId } }
+        );
+        if (!res.ok) {
+          return { success: false, error: res.data.error };
+        }
+        if (res.data.feedback) {
+          const fb = res.data.feedback;
+          set((state) => ({
+            restaurants: mapActiveRestaurant(
+              state.restaurants,
+              restaurantId,
+              (r) => ({
+                ...r,
+                feedbackEntries: [fb, ...r.feedbackEntries],
+              })
+            ),
+          }));
+        }
+        return { success: true };
       },
 
       toggleFeedbackResolved: (feedbackId) => {
-        let updatedEntry;
         set((state) => ({
           restaurants: mapActiveRestaurant(
             state.restaurants,
             state.activeRestaurantId,
             (r) => ({
               ...r,
-              feedbackEntries: r.feedbackEntries.map((fb) => {
-                if (fb.id !== feedbackId) return fb;
-                updatedEntry = { ...fb, resolved: !fb.resolved };
-                return updatedEntry;
-              }),
+              feedbackEntries: r.feedbackEntries.map((fb) =>
+                fb.id === feedbackId ? { ...fb, resolved: !fb.resolved } : fb
+              ),
             })
           ),
         }));
-        if (updatedEntry) {
-          void syncFeedbackToNeon(get().activeRestaurantId, updatedEntry);
-        }
-      },
-
-      addRestaurant: (payload) => {
-        const initials =
-          payload.restaurantName
-            .split(' ')
-            .filter(Boolean)
-            .slice(0, 2)
-            .map((w) => w[0].toUpperCase())
-            .join('') || 'WS';
-
-        const tenant: RestaurantTenant = {
-          id: `rest-${Date.now()}`,
-          status: 'active',
-          ownerName: payload.ownerName.trim(),
-          ownerUsername: payload.ownerUsername.trim(),
-          ownerPassword: payload.ownerPassword,
-          createdAt: new Date().toISOString(),
-          hubConfig: {
-            restaurantName: payload.restaurantName.trim(),
-            slug:
-              payload.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-') ||
-              `outlet-${Date.now()}`,
-            tagline: payload.tagline.trim(),
-            city: payload.city.trim(),
-            isOpen: true,
-            coverImageUrl: '',
-            logoInitials: initials,
-            brandColor: '#B8FF00',
-            wifiSsid: payload.wifiSsid?.trim() || '',
-            wifiPassword: payload.wifiPassword?.trim() || '',
-            googleReviewUrl: '',
-            loyaltyGoal: 6,
-            loyaltyRewardText: 'Free Signature Item',
-            qrStyle: 'fluid',
-            onboardingCompleted: false,
-            enabledActions: {
-              loyalty: true,
-              menu: true,
-              wifi: true,
-              review: true,
-              feedback: true,
-              games: true,
-            },
-            theme: 'light',
-          },
-          menuItems: [],
-          loyaltyProfiles: [],
-          feedbackEntries: [],
-          auditLogs: [],
-        };
-
-        set((state) => ({
-          restaurants: [tenant, ...state.restaurants],
-        }));
-        void (async () => {
-          await syncRestaurantToNeon(tenant);
-          for (const item of tenant.menuItems) {
-            await syncMenuItemToNeon(tenant.id, item);
-          }
-        })();
-        return tenant;
-      },
-
-      updateRestaurantCredentials: (restaurantId, updates) => {
-        let updatedTenant: RestaurantTenant | undefined;
-        set((state) => ({
-          restaurants: state.restaurants.map((r) => {
-            if (r.id !== restaurantId) return r;
-            updatedTenant = {
-              ...r,
-              ownerName: updates.ownerName.trim(),
-              ownerUsername: updates.ownerUsername.trim(),
-              ownerPassword: updates.ownerPassword,
-              hubConfig: {
-                ...r.hubConfig,
-                restaurantName: updates.restaurantName.trim(),
-                slug: updates.slug.trim(),
-                city: updates.city.trim(),
-                tagline:
-                  updates.tagline !== undefined
-                    ? updates.tagline.trim()
-                    : r.hubConfig.tagline,
-                logoInitials: updates.logoInitials
-                  ? updates.logoInitials.trim().toUpperCase().slice(0, 3)
-                  : r.hubConfig.logoInitials,
-                logoUrl:
-                  updates.logoUrl !== undefined
-                    ? updates.logoUrl
-                    : r.hubConfig.logoUrl,
-                brandColor: updates.brandColor || r.hubConfig.brandColor,
-              },
-              auditLogs: [
-                createLog('ADMIN_ACTION', 'Outlet details updated'),
-                ...r.auditLogs,
-              ].slice(0, 100),
-            };
-            return updatedTenant;
-          }),
-        }));
-        if (updatedTenant) {
-          void syncRestaurantToNeon(updatedTenant);
-        }
-      },
-
-      toggleRestaurantStatus: (restaurantId) => {
-        let updatedTenant: RestaurantTenant | undefined;
-        set((state) => ({
-          restaurants: state.restaurants.map((r) => {
-            if (r.id !== restaurantId) return r;
-            updatedTenant = {
-              ...r,
-              status: r.status === 'active' ? 'suspended' : 'active',
-            };
-            return updatedTenant;
-          }),
-        }));
-        if (updatedTenant) {
-          void syncRestaurantToNeon(updatedTenant);
-        }
-      },
-
-      deleteRestaurant: (restaurantId) => {
-        set((state) => {
-          const remaining = state.restaurants.filter((r) => r.id !== restaurantId);
-          if (remaining.length === 0) return state;
-          const nextActive =
-            state.activeRestaurantId === restaurantId
-              ? remaining[0].id
-              : state.activeRestaurantId;
-          const nextAuth =
-            state.authenticatedOwnerRestaurantId === restaurantId
-              ? null
-              : state.authenticatedOwnerRestaurantId;
-          return {
-            restaurants: remaining,
-            activeRestaurantId: nextActive,
-            authenticatedOwnerRestaurantId: nextAuth,
-          };
+        void apiRequest('/api/owner?action=toggleFeedback', {
+          method: 'POST',
+          body: { feedbackId },
         });
-        void deleteRestaurantFromNeon(restaurantId);
       },
 
-      impersonateRestaurant: (restaurantId) =>
+      unlockSuperAdmin: async (pin) => {
+        const res = await apiRequest<{
+          unlocked?: boolean;
+          restaurants?: RestaurantTenant[];
+        }>('/api/admin?action=unlock', { method: 'POST', body: { pin } });
+        if (!res.ok || !res.data.unlocked) {
+          return {
+            success: false,
+            error: res.data.error || 'Incorrect 6-digit passcode.',
+          };
+        }
+        set({
+          superAdminUnlocked: true,
+          restaurants:
+            res.data.restaurants && res.data.restaurants.length > 0
+              ? res.data.restaurants
+              : get().restaurants,
+        });
+        return { success: true };
+      },
+
+      lockSuperAdmin: async () => {
+        await apiRequest('/api/admin?action=lock', { method: 'POST' });
+        set({ superAdminUnlocked: false });
+      },
+
+      updateSuperAdminPasscode: async (newPin) => {
+        const res = await apiRequest('/api/admin?action=updatePasscode', {
+          method: 'POST',
+          body: { newPin },
+        });
+        return { success: res.ok, error: res.data.error };
+      },
+
+      addRestaurant: async (payload) => {
+        const res = await apiRequest<{ restaurants?: RestaurantTenant[] }>(
+          '/api/admin?action=addRestaurant',
+          { method: 'POST', body: payload }
+        );
+        if (!res.ok) {
+          return { success: false, error: res.data.error };
+        }
+        if (res.data.restaurants) {
+          set({ restaurants: res.data.restaurants });
+        }
+        return { success: true };
+      },
+
+      updateRestaurantCredentials: async (restaurantId, updates) => {
+        const res = await apiRequest<{ restaurants?: RestaurantTenant[] }>(
+          '/api/admin?action=updateRestaurant',
+          { method: 'POST', body: { restaurantId, updates } }
+        );
+        if (!res.ok) {
+          return { success: false, error: res.data.error };
+        }
+        if (res.data.restaurants) {
+          set({ restaurants: res.data.restaurants });
+        }
+        return { success: true };
+      },
+
+      toggleRestaurantStatus: async (restaurantId) => {
+        const res = await apiRequest<{ restaurants?: RestaurantTenant[] }>(
+          '/api/admin?action=toggleStatus',
+          { method: 'POST', body: { restaurantId } }
+        );
+        if (res.ok && res.data.restaurants) {
+          set({ restaurants: res.data.restaurants });
+        }
+      },
+
+      deleteRestaurant: async (restaurantId) => {
+        const res = await apiRequest<{ restaurants?: RestaurantTenant[] }>(
+          '/api/admin?action=deleteRestaurant',
+          { method: 'POST', body: { restaurantId } }
+        );
+        if (res.ok && res.data.restaurants) {
+          set({ restaurants: res.data.restaurants });
+        }
+      },
+
+      impersonateRestaurant: async (restaurantId) => {
+        await apiRequest('/api/admin?action=impersonate', {
+          method: 'POST',
+          body: { restaurantId },
+        });
+        await get().hydrateFromCloud();
         set({
           activeRestaurantId: restaurantId,
           impersonatingFromAdmin: true,
-        }),
+        });
+      },
 
-      exitImpersonation: () =>
+      exitImpersonation: async () => {
+        await apiRequest('/api/admin?action=exitImpersonation', { method: 'POST' });
         set({
           impersonatingFromAdmin: false,
-        }),
-
-      updateSuperAdminPasscode: (newCode) =>
-        set({
-          superAdminPasscode: newCode.trim(),
-        }),
+        });
+      },
     }),
     {
-      name: 'waslo-v2-enterprise-storage',
+      name: 'waslo-v2-ui-prefs',
+      partialize: (state) => ({
+        activeRestaurantId: state.activeRestaurantId,
+      }),
     }
   )
 );

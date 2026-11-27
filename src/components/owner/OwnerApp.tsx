@@ -324,7 +324,11 @@ export const OwnerApp: React.FC<OwnerAppProps> = ({ onOpenSuperAdmin }) => {
 
                       <div className="mt-4 flex justify-center rounded-2xl bg-[#EFEFE9]/60 p-4 dark:bg-[#0B0C0E]">
                         <StylizedQrCode
-                          value={`https://waslo.in/${hubConfig.slug}?table=04`}
+                          value={`${
+                            typeof window !== 'undefined'
+                              ? window.location.origin
+                              : 'https://waslo.in'
+                          }/menu/${hubConfig.slug}?table=04`}
                           size={152}
                           preset={hubConfig.qrStyle}
                           centerLabel={hubConfig.logoInitials}

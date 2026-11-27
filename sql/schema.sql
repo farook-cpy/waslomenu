@@ -1,5 +1,5 @@
--- Waslo v2 — Neon PostgreSQL Schema
--- Run this in your Neon SQL Editor to enable cloud sync.
+-- Waslo v2 — Neon PostgreSQL Schema & Row-Level Security
+-- Run this in your Neon SQL Editor to enable cloud sync and tenant isolation.
 
 CREATE TABLE IF NOT EXISTS restaurants (
   id TEXT PRIMARY KEY,
@@ -57,3 +57,52 @@ CREATE TABLE IF NOT EXISTS activity_logs (
   summary TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Enable Row-Level Security (enforced for non-owner app roles when app.restaurant_id is set)
+ALTER TABLE restaurants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE menu_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE loyalty_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE feedback_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE activity_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_restaurants ON restaurants;
+CREATE POLICY tenant_isolation_restaurants ON restaurants
+  USING (
+    current_setting('app.role', true) = 'admin'
+    OR id = current_setting('app.restaurant_id', true)
+  );
+
+DROP POLICY IF EXISTS tenant_isolation_menu_items ON menu_items;
+CREATE POLICY tenant_isolation_menu_items ON menu_items
+  USING (
+    current_setting('app.role', true) IN ('admin', 'public')
+    OR restaurant_id = current_setting('app.restaurant_id', true)
+  );
+
+DROP POLICY IF EXISTS tenant_isolation_loyalty ON loyalty_profiles;
+CREATE POLICY tenant_isolation_loyalty ON loyalty_profiles
+  USING (
+    current_setting('app.role', true) = 'admin'
+    OR restaurant_id = current_setting('app.restaurant_id', true)
+  );
+
+DROP POLICY IF EXISTS tenant_isolation_feedback ON feedback_entries;
+CREATE POLICY tenant_isolation_feedback ON feedback_entries
+  USING (
+    current_setting('app.role', true) = 'admin'
+    OR restaurant_id = current_setting('app.restaurant_id', true)
+  );
+
+DROP POLICY IF EXISTS tenant_isolation_logs ON activity_logs;
+CREATE POLICY tenant_isolation_logs ON activity_logs
+  USING (
+    current_setting('app.role', true) = 'admin'
+    OR restaurant_id = current_setting('app.restaurant_id', true)
+  );

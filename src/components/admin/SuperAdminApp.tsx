@@ -1,9 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Building2,
-  Eye,
-  EyeOff,
   KeyRound,
   Lock,
   Plus,
@@ -43,7 +41,10 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
   onImpersonated,
 }) => {
   const restaurants = useWasloStore((s) => s.restaurants);
-  const superAdminPasscode = useWasloStore((s) => s.superAdminPasscode);
+  const unlocked = useWasloStore((s) => s.superAdminUnlocked);
+  const hydrateAdminFromCloud = useWasloStore((s) => s.hydrateAdminFromCloud);
+  const unlockSuperAdmin = useWasloStore((s) => s.unlockSuperAdmin);
+  const lockSuperAdmin = useWasloStore((s) => s.lockSuperAdmin);
   const updateSuperAdminPasscode = useWasloStore(
     (s) => s.updateSuperAdminPasscode
   );
@@ -55,8 +56,11 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
   const deleteRestaurant = useWasloStore((s) => s.deleteRestaurant);
   const impersonateRestaurant = useWasloStore((s) => s.impersonateRestaurant);
 
+  useEffect(() => {
+    void hydrateAdminFromCloud();
+  }, [hydrateAdminFromCloud]);
+
   // 6-digit passcode gate for /farook
-  const [unlocked, setUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
   const [passcodeModalOpen, setPasscodeModalOpen] = useState(false);
@@ -66,7 +70,6 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
   const [search, setSearch] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [editingTenant, setEditingTenant] = useState<RestaurantTenant | null>(null);
-  const [showPasswords, setShowPasswords] = useState<Record<string, boolean>>({});
 
   // Add form state
   const [newName, setNewName] = useState('');
@@ -100,10 +103,10 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
     );
   });
 
-  const handleAddRestaurant = (e: React.FormEvent) => {
+  const handleAddRestaurant = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newUsername.trim() || !newPassword.trim()) return;
-    const created = addRestaurant({
+    const res = await addRestaurant({
       restaurantName: newName,
       slug:
         newSlug.trim() ||
@@ -117,7 +120,11 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
       ownerUsername: newUsername,
       ownerPassword: newPassword,
     });
-    toast.success(`Added ${created.hubConfig.restaurantName}`);
+    if (!res.success) {
+      toast.error(res.error || 'Could not create restaurant');
+      return;
+    }
+    toast.success(`Added ${newName.trim()}`);
     setAddOpen(false);
     setNewName('');
     setNewSlug('');
@@ -139,12 +146,16 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
     setEditBrandColor(tenant.hubConfig.brandColor || '#B8FF00');
     setEditOwnerName(tenant.ownerName);
     setEditUsername(tenant.ownerUsername);
-    setEditPassword(tenant.ownerPassword);
+    setEditPassword('');
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!file.type.startsWith('image/') || file.size > 10 * 1024 * 1024) {
+      toast.error('Please upload an image under 10 MB.');
+      return;
+    }
     try {
       const { dataUrl } = await compressImageToWebP(file);
       setEditLogoUrl(dataUrl);
@@ -154,10 +165,10 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
     }
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTenant) return;
-    updateRestaurantCredentials(editingTenant.id, {
+    const res = await updateRestaurantCredentials(editingTenant.id, {
       restaurantName: editName,
       slug: editSlug,
       city: editCity,
@@ -169,30 +180,34 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
       ownerUsername: editUsername,
       ownerPassword: editPassword,
     });
+    if (!res.success) {
+      toast.error(res.error || 'Could not update restaurant');
+      return;
+    }
     toast.success(`Updated branding & credentials for ${editName}`);
     setEditingTenant(null);
   };
 
-  const handleImpersonate = (tenant: RestaurantTenant) => {
-    impersonateRestaurant(tenant.id);
+  const handleImpersonate = async (tenant: RestaurantTenant) => {
+    await impersonateRestaurant(tenant.id);
     toast.success(`Impersonating ${tenant.hubConfig.restaurantName}`);
     onImpersonated();
   };
 
   const activeCount = restaurants.filter((r) => r.status === 'active').length;
 
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput.trim() === superAdminPasscode) {
-      setUnlocked(true);
+    const res = await unlockSuperAdmin(pinInput.trim());
+    if (res.success) {
       setPinError('');
       setPinInput('');
     } else {
-      setPinError('Incorrect 6-digit passcode.');
+      setPinError(res.error || 'Incorrect 6-digit passcode.');
     }
   };
 
-  const handleUpdatePasscode = (e: React.FormEvent) => {
+  const handleUpdatePasscode = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newPin.trim();
     if (!/^\d{6}$/.test(clean)) {
@@ -203,7 +218,11 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
       toast.error('Passcodes do not match');
       return;
     }
-    updateSuperAdminPasscode(clean);
+    const res = await updateSuperAdminPasscode(clean);
+    if (!res.success) {
+      toast.error(res.error || 'Could not update passcode');
+      return;
+    }
     setPasscodeModalOpen(false);
     setNewPin('');
     setConfirmPin('');
@@ -295,7 +314,7 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setUnlocked(false)}
+              onClick={() => void lockSuperAdmin()}
               title="Lock Admin"
             >
               <Lock className="h-4 w-4" />
@@ -343,7 +362,6 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
         {/* Outlets Grid */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
           {filtered.map((tenant) => {
-            const visiblePw = !!showPasswords[tenant.id];
             return (
               <Card
                 key={tenant.id}
@@ -417,28 +435,9 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
                       <p className="text-[12px] font-semibold text-[#64748B] dark:text-[#94A3B8]">
                         Password
                       </p>
-                      <div className="mt-0.5 flex items-center gap-2">
-                        <span className="truncate font-mono text-[14px] font-bold">
-                          {visiblePw ? tenant.ownerPassword : '••••••••'}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="Toggle password visibility"
-                          onClick={() =>
-                            setShowPasswords((prev) => ({
-                              ...prev,
-                              [tenant.id]: !prev[tenant.id],
-                            }))
-                          }
-                          className="shrink-0 text-[#64748B] hover:text-[#0F172A] dark:hover:text-[#F8FAFC]"
-                        >
-                          {visiblePw ? (
-                            <EyeOff className="h-4 w-4" />
-                          ) : (
-                            <Eye className="h-4 w-4" />
-                          )}
-                        </button>
-                      </div>
+                      <p className="mt-0.5 font-mono text-[13px] font-semibold text-[#64748B]">
+                        Encrypted (reset in Edit)
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -726,13 +725,14 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
               </div>
               <div>
                 <label className="mb-1 block text-[14px] font-semibold">
-                  Password
+                  New Password (optional)
                 </label>
                 <Input
+                  type="password"
                   value={editPassword}
                   onChange={(e) => setEditPassword(e.target.value)}
+                  placeholder="Leave blank to keep existing"
                   className="font-mono"
-                  required
                 />
               </div>
             </div>

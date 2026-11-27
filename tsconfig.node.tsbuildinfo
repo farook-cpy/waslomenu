@@ -1,1 +1,1 @@
-{"root":["./vite.config.ts"],"version":"5.9.3"}
+{"root":["./vite.config.ts","./api/admin.ts","./api/loyalty.ts","./api/owner.ts","./api/public.ts","./api/upload.ts","./api/_lib/crypto.ts","./api/_lib/db.ts","./api/_lib/ratelimit.ts","./api/_lib/validate.ts"],"version":"5.9.3"}

@@ -23,10 +23,10 @@ export const LoyaltyAndFeedback: React.FC = () => {
     (p) => p.customerId.toUpperCase() === lookupId.trim().toUpperCase()
   );
 
-  const handleStamp = (id: string) => {
-    const res = awardLoyaltyStamp(id);
+  const handleStamp = async (id: string) => {
+    const res = await awardLoyaltyStamp(id);
     if (!res.success || !res.profile) {
-      toast.error('Customer ID not found');
+      toast.error(res.error || 'Customer ID not found');
       return;
     }
     toast.success(
@@ -34,9 +34,12 @@ export const LoyaltyAndFeedback: React.FC = () => {
     );
   };
 
-  const handleRedeem = (id: string) => {
-    const res = redeemLoyaltyReward(id);
-    if (!res.success || !res.profile) return;
+  const handleRedeem = async (id: string) => {
+    const res = await redeemLoyaltyReward(id);
+    if (!res.success || !res.profile) {
+      toast.error(res.error || 'Could not redeem reward');
+      return;
+    }
     toast.success(`Reward redeemed for ${res.profile.name}! Card reset to 0.`);
   };
 

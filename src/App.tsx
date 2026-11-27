@@ -27,6 +27,7 @@ function parseRoute(): AppRoute {
 }
 
 export const App: React.FC = () => {
+  const restaurants = useWasloStore((s) => s.restaurants);
   const restaurant = useWasloStore((s) => s.getActiveRestaurant());
   const authenticatedOwnerRestaurantId = useWasloStore(
     (s) => s.authenticatedOwnerRestaurantId
@@ -40,8 +41,8 @@ export const App: React.FC = () => {
   const [route, setRoute] = useState<AppRoute>(parseRoute);
 
   useEffect(() => {
-    void hydrateFromCloud();
-  }, [hydrateFromCloud]);
+    void hydrateFromCloud(route.view === 'hub' ? route.slug : undefined);
+  }, [hydrateFromCloud, route.view, route.view === 'hub' ? route.slug : undefined]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -51,7 +52,7 @@ export const App: React.FC = () => {
     if (route.view === 'hub' && route.slug) {
       selectRestaurantBySlug(route.slug);
     }
-  }, [route, selectRestaurantBySlug]);
+  }, [route, restaurants, selectRestaurantBySlug]);
 
   useEffect(() => {
     const onPopState = () => setRoute(parseRoute());

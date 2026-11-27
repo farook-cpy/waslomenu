@@ -73,8 +73,8 @@ export const MenuManager: React.FC = () => {
       const kb = (sizeBytes / 1024).toFixed(1);
       setCompressedInfo(`Ready (${kb} KB WebP)`);
       toast.success(`Photo ready (${kb} KB WebP)`);
-    } catch {
-      toast.error('Could not process image');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not process image');
     }
   };
 
@@ -89,8 +89,8 @@ export const MenuManager: React.FC = () => {
       const { url, sizeBytes } = await uploadDishImage(file, itemCode);
       updateMenuItemImage(itemId, url);
       toast.success(`Updated dish photo (${(sizeBytes / 1024).toFixed(1)} KB)`);
-    } catch {
-      toast.error('Could not update dish photo');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not update dish photo');
     }
   };
 
