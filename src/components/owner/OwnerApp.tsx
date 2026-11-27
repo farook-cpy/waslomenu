@@ -14,6 +14,7 @@ import {
 import { toast } from 'sonner';
 import { useWasloStore } from '../../store/useWasloStore';
 import { StylizedQrCode } from '../StylizedQrCode';
+import { AiAgentDrawer } from '../ai/AiAgentDrawer';
 import { Button } from '../ui/button';
 import { Card } from '../ui/card';
 import { HubSettings } from './HubSettings';
@@ -431,6 +432,8 @@ export const OwnerApp: React.FC<OwnerAppProps> = ({ onOpenSuperAdmin }) => {
           );
         })}
       </nav>
+
+      <AiAgentDrawer mode="owner" />
     </div>
   );
 };

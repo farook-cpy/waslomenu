@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { useWasloStore } from '../../store/useWasloStore';
 import { RestaurantTenant } from '../../types/waslo';
 import { compressImageToWebP } from '../../utils/imageCompressor';
+import { AiAgentDrawer } from '../ai/AiAgentDrawer';
 import { Button } from '../ui/button';
 import { Card } from '../ui/card';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
@@ -789,6 +790,8 @@ export const SuperAdminApp: React.FC<SuperAdminAppProps> = ({
           </form>
         </DialogContent>
       </Dialog>
+
+      <AiAgentDrawer mode="admin" />
     </div>
   );
 };
