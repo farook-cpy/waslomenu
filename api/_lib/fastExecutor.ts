@@ -33,6 +33,27 @@ export async function tryFastExecute(
   const lower = text.toLowerCase();
   const ridHint = auth.role === 'admin' ? activeRestaurantId : undefined;
 
+  // 0. Greetings & acknowledgements (zero tools, zero LLM call)
+  if (/^(hi|hello|hey|hlo|yo|hola|namaste|good\s+(morning|afternoon|evening)|sup)[!.?]*$/i.test(lower)) {
+    return {
+      handled: true,
+      mutated: false,
+      reply:
+        auth.role === 'admin'
+          ? 'Hi! Tell me which outlet to inspect, create, or update—or paste menu items.'
+          : 'Hi! Paste a menu list to add items, or tell me what to update.',
+      actionsExecuted: [],
+    };
+  }
+  if (/^(thanks|thank\s*you|thx|ok|okay|cool|great|done|nice)[!.?]*$/i.test(lower)) {
+    return {
+      handled: true,
+      mutated: false,
+      reply: 'Anytime! Let me know if you want to make more changes.',
+      actionsExecuted: [],
+    };
+  }
+
   // 1. Shop open / close
   if (/^(mark\s+)?(shop|outlet|restaurant)\s+(open|reopen)$/i.test(lower) || /^(open\s+(the\s+)?(shop|outlet|restaurant))$/i.test(lower)) {
     const r = await executeAiTool(sql, auth, 'update_hub_settings', { restaurantId: ridHint, isOpen: true });
